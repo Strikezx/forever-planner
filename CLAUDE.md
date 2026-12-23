@@ -6,15 +6,16 @@ Most friends have no Claude account, so everything must work as a plain website 
 
 ## How the project is built
 - Plain HTML, CSS and JavaScript. No framework, no build step, no npm. Keep it that way unless Scott asks.
-- `index.html`: the page shell. It loads `data/classes.js`, then the nine `data/class-<name>.js` files, then `data/campfire.js`, then `assets/app.js`. Order matters: the class files add themselves to `window.FP_DATA.classes`, which `classes.js` creates, and `app.js` reads it once on load.
+- `index.html`: the page shell. It loads `data/classes.js`, then the nine `data/class-<name>.js` files, then `data/old-builds.js` and `data/campfire.js`, then `assets/app.js`. Order matters: the class files add themselves to `window.FP_DATA.classes`, which `classes.js` creates, and `app.js` reads it once on load.
 - `assets/app.js`: the whole app (roster, character planners, class guides, Legacy tracker, races).
 - `assets/app.css`: styles for dark mode (default) and light mode.
 - `data/classes.js`: `window.FP_DATA`, which holds the shared data: class order, talents, races, racials, Legacy System and console tips.
-- `data/class-<name>.js` (warrior, paladin, hunter, rogue, priest, shaman, mage, warlock, druid): one class guide each (blurb, specs, builds, spells, macros, sources). Edit a class by opening only its file. A new class file also needs a `<script>` tag in `index.html` and an entry in `order` in `classes.js`.
+- `data/class-<name>.js` (warrior, paladin, hunter, rogue, priest, shaman, mage, warlock, druid): one class guide each (blurb, specs, spells, macros, sources; `builds` stays empty). Edit a class by opening only its file. A new class file also needs a `<script>` tag in `index.html` and an entry in `order` in `classes.js`.
 - `data/campfire.js`: `window.FP_CAMP`, which holds camping data.
 - Guide content goes in `data/`, not hard-coded in `app.js`.
 
 ## Don't break people's saved rosters
+- `data/old-builds.js` holds the preset builds removed in Dec 2026. `adoptOldBuilds` uses it to turn them into a player's own build when an older roster, link or file has progress in one. Keep both.
 - Rosters live only in the visitor's browser (localStorage keys `fp:v1`, `fp:open`, `fp:look`).
 - Friends also pass rosters around as share links and export files.
 - If the saved-data shape changes, add a migration in the load path (`fixChar` / `fixBuild`) so old rosters, links and files still import. Never rename or drop a key without one.
@@ -27,6 +28,7 @@ Most friends have no Claude account, so everything must work as a plain website 
 - Most friends use PCs, but some use phones or tablets. Check every change at phone width too.
 
 ## Content rules
+- Class pages are a clean slate: no preset talent builds, no build comparisons, and nothing about Scott's own characters or choices. Players add their own builds, and a build's guide text and notes show in its Build guide section. Label spec-specific advice with its spec.
 - WoW Forever reference sites: talentsforever.com, wowhead.com/forever, icy-veins.com/wow-forever, hyjal.cc, foreverchanges.pro. List the sources on each class page.
 - Write macros exactly as they appear in the game's macro window: macro name first, then the exact macro text. The wording decides whether a macro works.
 - Don't build a replica visual talent tree. Link to Talents Forever builds instead.
