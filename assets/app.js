@@ -17,6 +17,7 @@ function load() {
   try {
     const d = JSON.parse(localStorage.getItem(KEY));
     if (d && Array.isArray(d.roster)) {
+      adoptOldBuilds(d);
       const builds = Array.isArray(d.builds) ? d.builds.map(fixBuild).filter(Boolean) : [];
       applyBuilds(builds);
       S = { v: 1, builds, roster: d.roster.map(fixChar).filter(Boolean), legacy: d.legacy && typeof d.legacy === "object" ? d.legacy : {} };
@@ -39,7 +40,26 @@ function clampLv(n, d = 1) { n = Math.round(Number(n)); return isFinite(n) ? Mat
 function factionOf(race) { return D.races.Alliance.includes(race) ? "Alliance" : D.races.Horde.includes(race) ? "Horde" : null; }
 function classRaces(k) { return CLS[k].races.map(r => r.race); }
 function isNewCombo(k, race) { return !!CLS[k].races.find(r => r.race === race && r.new); }
-function firstBuild(k) { return Object.keys(CLS[k].builds)[0]; }
+// class pages start with no builds: a character's build is "" until the player adds one
+function firstBuild(k) { return Object.keys(CLS[k].builds)[0] || ""; }
+function settle(c) { if (!CLS[c.cls].builds[c.build]) c.build = firstBuild(c.cls); if (c.build && !c.ticks[c.build]) c.ticks[c.build] = rowsOf(c.cls, c.build).map(() => false); return c; }
+/* Class pages used to come with preset builds. Rosters, links and files from then name them, so a preset with
+   ticks in it (or one picked on purpose over the default) becomes the player's own build. Untouched ones are dropped. */
+function adoptOldBuilds(d) {
+  const OLD = D.oldBuilds || {};
+  if (!Array.isArray(d.builds)) d.builds = [];
+  for (const c of d.roster) {
+    const P = c && typeof c === "object" && Object.hasOwn(OLD, c.cls) ? OLD[c.cls] : null; if (!P) continue;
+    Object.keys(P).forEach((b, n) => {
+      const t = c.ticks && c.ticks[b], ticked = typeof t === "string" ? t.includes("1") : Array.isArray(t) && t.some(Boolean);
+      if (!ticked && !(c.build === b && n > 0)) return;
+      const id = "u_old" + c.cls + b.replace(/[^a-z0-9]/g, "");
+      if (!d.builds.some(x => x && x.id === id)) d.builds.push({ id, cls: c.cls, name: P[b].name, src: P[b].src, order: P[b].steps.flatMap(x => Array(x[1]).fill(x[0])), notes: P[b].steps.map(x => x[2] || "") });
+      if (t) { c.ticks[id] = t; delete c.ticks[b]; }
+      if (c.build === b) c.build = id;
+    });
+  }
+}
 function fixChar(c) {
   if (!c || typeof c !== "object" || !CLS[c.cls]) return null;
   const k = c.cls, B = CLS[k].builds;
@@ -63,7 +83,7 @@ function fixChar(c) {
 }
 function go(h) { if (location.hash === h) route(); else location.hash = h; }
 function charById(id) { return S.roster.find(c => c.id === id); }
-function rowsOf(k, b) { return CLS[k].builds[b].rows; }
+function rowsOf(k, b) { return b && CLS[k].builds[b] ? CLS[k].builds[b].rows : []; }
 function totalOf(k, b) { return rowsOf(k, b).reduce((n, r) => n + r[5], 0); }
 function spentOf(k, b, ticks) { return rowsOf(k, b).reduce((n, r, i) => n + (ticks && ticks[i] ? r[5] : 0), 0); }
 function range(txt) {
@@ -402,6 +422,7 @@ function buildForm(k) {
   <label class="field"><span>Link or talent order</span><textarea name="src" rows="4" placeholder="https://talentsforever.com/…   or   https://www.icy-veins.com/wow-forever/…-talent-calculator#tc-…" autofocus></textarea></label>
   <label class="field"><span>Class, for pasted text</span><select name="cls">${ORDER.map(x => `<option value="${x}"${x === k ? " selected" : ""}>${esc(CLS[x].name)}</option>`).join("")}</select></label>
   <div class="bprev" id="bprev" aria-live="polite"></div>
+  <label class="field"><span>Notes for this build (optional)</span><textarea name="mynotes" rows="3" maxlength="4000" placeholder="Rotation, gear, why you picked it, a link to the guide…"></textarea></label>
   <label class="field"><span>Tab name</span><input type="text" name="name" maxlength="40" placeholder="Named after the main tree if left blank"></label>
   <p class="why">Your builds save in this browser and travel with your share links and exports. Talent trees from <a href="https://talentsforever.com" target="_blank" rel="noopener">talentsforever.com</a> (CC BY 4.0).</p>
   <div class="dlgacts"><button type="button" class="btn" data-close>Cancel</button><button type="submit" class="btn primary" id="bsave" disabled>Add build</button></div>`, [C.color, C.ink]);
@@ -428,17 +449,39 @@ function buildForm(k) {
   f.onchange = e => { if (e.target.name === "cls") show(); };
   f.onsubmit = e => {
     e.preventDefault(); if (!cur) return;
-    const b = fixBuild({ id: "u_" + uid(), cls: cur.k, name: f.elements.name.value.trim() || defaultBuildName(cur.k, cur.order), src: cur.source, order: cur.order, notes: cur.notes, guide: cur.guide });
+    const b = fixBuild({ id: "u_" + uid(), cls: cur.k, name: f.elements.name.value.trim() || defaultBuildName(cur.k, cur.order), src: cur.source, order: cur.order, notes: cur.notes, guide: withMyNotes(cur.guide, f.elements.mynotes.value) });
     if (!b) return;
     S.builds.push(b); applyBuilds(S.builds); save(); closeDlg();
     if (ctx && ctx.k === b.cls) { ctx.ticks[b.id] = CLS[b.cls].builds[b.id].rows.map(() => false); ctx.build = b.id; persistCtx(); refresh(); toast(`${b.name} added`); }
     else { (browse[b.cls] = browse[b.cls] || { build: b.id, level: 10, ticks: {} }).build = b.id; toast(`${b.name} added to the ${CLS[b.cls].name} page`); go("#/class/" + b.cls); }
   };
 }
+/* a player's own notes are kept as one more part of the build's guide, so they show in its Build guide section */
+const MYNOTES = "Your notes";
+function withMyNotes(g, text) {
+  const p = String(text || "").split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+  const parts = (g ? g.parts : []).filter(x => x.h !== MYNOTES);
+  if (p.length) parts.unshift({ h: MYNOTES, p });
+  return parts.length || (g && g.intro.length) ? { title: "", author: "", intro: [], ...g, parts } : null;
+}
+function myNotes(g) { const x = g && g.parts.find(y => y.h === MYNOTES); return x ? x.p.join("\n") : ""; }
+function notesForm(k, id) {
+  const b = S.builds.find(x => x.id === id); if (!b) return;
+  openDlg(`<h2 id="dlg-title">Notes for ${esc(b.name)}</h2><p>These show in the Build guide section under your talent build, and travel with your share links.</p>
+  <label class="field"><span>Notes</span><textarea name="mynotes" rows="8" maxlength="4000" autofocus placeholder="Rotation, gear, why you picked it, a link to the guide…">${esc(myNotes(b.guide))}</textarea></label>
+  <div class="dlgacts"><button type="button" class="btn" data-close>Cancel</button><button type="submit" class="btn primary">Save notes</button></div>`, [CLS[k].color, CLS[k].ink]);
+  dform.onchange = null; dform.oninput = null;
+  dform.onsubmit = e => {
+    e.preventDefault();
+    const g = withMyNotes(b.guide, dform.elements.mynotes.value);
+    if (g) b.guide = g; else delete b.guide;
+    applyBuilds(S.builds); save(); closeDlg(); $("#bguide", app)?.remove(); refresh(); toast("Notes saved");
+  };
+}
 function removeBuildForm(k, id) {
   const b = S.builds.find(x => x.id === id); if (!b) return;
-  const users = S.roster.filter(c => c.build === id);
-  openDlg(`<h2 id="dlg-title">Remove ${esc(b.name)}?</h2><p>This removes the tab and its ticks from this browser.${users.length ? ` ${users.map(c => esc(c.name)).join(", ")} ${users.length > 1 ? "follow" : "follows"} it and will switch to ${esc(CLS[k].builds[firstBuild(k)].name)}.` : ""} You can add it again from the same link.</p>
+  const users = S.roster.filter(c => c.build === id), next = Object.keys(CLS[k].builds).find(x => x !== id);
+  openDlg(`<h2 id="dlg-title">Remove ${esc(b.name)}?</h2><p>This removes the tab and its ticks from this browser.${users.length ? ` ${users.map(c => esc(c.name)).join(", ")} ${users.length > 1 ? "follow" : "follows"} it and will ${next ? `switch to ${esc(CLS[k].builds[next].name)}` : "have no build until you add another"}.` : ""} You can add it again from the same link.</p>
   <div class="dlgacts"><button type="button" class="btn" data-close>Cancel</button><button type="submit" class="btn danger">Remove build</button></div>`, [CLS[k].color, CLS[k].ink]);
   dform.onchange = null; dform.oninput = null;
   dform.onsubmit = e => {
@@ -455,20 +498,25 @@ function removeBuildForm(k, id) {
 let ctx = null; // {k, build, level, ticks, char}
 const browse = {}; // per-class temporary state when browsing without a character
 function persistCtx() { if (ctx.char) { ctx.char.level = ctx.level; ctx.char.build = ctx.build; ctx.char.ticks = ctx.ticks; save(); } else if (browse[ctx.k]) { browse[ctx.k].level = ctx.level; browse[ctx.k].build = ctx.build; } }
-function available() { return Math.max(0, Math.min(totalOf(ctx.k, ctx.build), ctx.level - 9)); }
+function available() { return Math.max(0, Math.min(ctx.build ? totalOf(ctx.k, ctx.build) : 51, ctx.level - 9)); }
 /* which phase(s) of a build the level falls in: each column is one phase, spanning the levels of its rows */
 function phaseCols(bd, L) {
+  if (!bd) return [];
   return bd.cols.map((_, c) => { const rs = bd.rows.filter(r => r[0] === c); return rs.length && Math.min(...rs.map(r => r[3])) <= L && L <= Math.max(...rs.map(r => r[4])) ? c : -1; }).filter(c => c >= 0);
 }
 function lvTxt(r) { return r[3] === r[4] ? r[3] : `${r[3]}–${r[4]}`; }
 function renderTalents() {
   const tapp = $("#talents-app", app); if (!tapp || !ctx) return;
+  if (!ctx.build) {
+    tapp.innerHTML = `<div class="empty"><h3>No talent build yet</h3><p>Pick a build you like on Talents Forever, Icy Veins, Mobalytics or Wowhead and add it here. It turns into a checklist that follows your level, and any guide text or notes you add get their own section.</p><div class="btnrow" style="justify-content:center"><button type="button" class="btn primary" data-act="addbuild">+ Add a build</button><a class="btn" href="https://talentsforever.com/${ctx.k}/talents" target="_blank" rel="noopener">Browse talents on Talents Forever</a></div></div>`;
+    return;
+  }
   const k = ctx.k, B = CLS[k].builds, b = ctx.build, bd = B[b], rows = bd.rows, ticks = ctx.ticks[b];
   const sp = { all: 0, cols: bd.cols.map(() => 0) };
   rows.forEach((r, i) => { if (ticks[i]) { sp.cols[r[0]] += r[5]; sp.all += r[5]; } });
   const av = available(), nx = ticks.findIndex(x => !x), tot = totalOf(k, b), diff = av - sp.all;
   const keys = Object.keys(B);
-  const tabs = keys.length > 1 ? `<div class="tabs" role="tablist" aria-label="Talent build">${keys.map(x => `<button type="button" role="tab" aria-selected="${x === b}" data-build="${x}"${B[x].mine ? ' class="mine"' : ""}>${esc(B[x].name)}${B[x].sub ? `<small>· ${esc(B[x].sub)}</small>` : ""}</button>`).join("")}</div>` : "";
+  const tabs = keys.length ? `<div class="tabs" role="tablist" aria-label="Talent build">${keys.map(x => `<button type="button" role="tab" aria-selected="${x === b}" data-build="${x}"${B[x].mine ? ' class="mine"' : ""}>${esc(B[x].name)}${B[x].sub ? `<small>· ${esc(B[x].sub)}</small>` : ""}</button>`).join("")}</div>` : "";
   const pct = Math.round(sp.all / tot * 100);
   const note = ctx.level < 10 ? `<span class="okp">Talents start at 10</span>`
     : diff > 0 ? `<span class="warnp">${diff} point${diff > 1 ? "s" : ""} to spend at level ${ctx.level}</span>`
@@ -486,7 +534,7 @@ function renderTalents() {
   tapp.innerHTML = `${ctx.char ? "" : `<p class="why">You're browsing, so ticks here aren't saved. <a href="#/new/${k}">Add a ${esc(CLS[k].name)}</a> to keep your progress.</p>`}<div class="tbar">${tabs}${addBtn}</div>
     <div class="tsum"><span class="meter">Points spent <i><b style="width:${pct}%"></b></i> <span class="mono">${sp.all}/${tot}</span></span>${note}</div>
     <div class="cols">${cols}</div>
-    <div class="tactions"><button type="button" class="tbtn" data-act="upto">Tick everything up to level ${ctx.level}</button><button type="button" class="tbtn" data-act="clear">Clear ticks</button><span class="spacer"></span>${bd.mine ? `<button type="button" class="tbtn" data-act="delbuild">Remove this build</button>` : ""}</div>
+    <div class="tactions"><button type="button" class="tbtn" data-act="upto">Tick everything up to level ${ctx.level}</button><button type="button" class="tbtn" data-act="clear">Clear ticks</button><span class="spacer"></span>${bd.mine ? `<button type="button" class="tbtn" data-act="notes">${myNotes(bd.guide) ? "Edit notes" : "Add notes"}</button><button type="button" class="tbtn" data-act="delbuild">Remove this build</button>` : ""}</div>
 `;
 }
 app.addEventListener("click", e => {
@@ -496,6 +544,7 @@ app.addEventListener("click", e => {
   if (tb) { ctx.build = tb.dataset.build; persistCtx(); refresh(); return; }
   const act = e.target.closest("[data-act]"); if (!act) return;
   if (act.dataset.act === "addbuild") { buildForm(ctx.k); return; }
+  if (act.dataset.act === "notes") { notesForm(ctx.k, ctx.build); return; }
   if (act.dataset.act === "delbuild") { removeBuildForm(ctx.k, ctx.build); return; }
   const rows = rowsOf(ctx.k, ctx.build);
   ctx.ticks[ctx.build] = act.dataset.act === "upto" ? rows.map(r => r[4] <= ctx.level) : rows.map(() => false);
@@ -545,12 +594,13 @@ function pill(t, c) { return `<span class="pill${c ? " " + c : ""}">${t}</span>`
 function nrow(k, p, hot) { return `<div class="nowrow${hot ? " hot" : ""}"><span class="nk">${esc(k)}</span><div class="nv">${p}</div></div>`; }
 function renderNow() {
   const el = $("#now-app", app); if (!el || !ctx) return;
-  const C = CLS[ctx.k], L = ctx.level, rows = rowsOf(ctx.k, ctx.build), ticks = ctx.ticks[ctx.build];
+  const C = CLS[ctx.k], L = ctx.level, rows = rowsOf(ctx.k, ctx.build), ticks = ctx.ticks[ctx.build] || [];
   const spent = spentOf(ctx.k, ctx.build, ticks), diff = available() - spent;
   const due = rows.map((r, i) => ({ r, i })).filter(x => !ticks[x.i] && x.r[3] <= L);
   const nx = rows.findIndex((r, i) => !ticks[i] && r[3] > L);
   let tal;
-  if (L < 10) tal = pill("Talents start at 10", "strong") + (rows[0] ? pill(`First point: ${esc(rows[0][2])}`) : "");
+  if (!ctx.build) tal = (L < 10 ? pill("Talents start at 10", "strong") : pill(`${diff} point${diff > 1 ? "s" : ""} by level ${L}`, "strong")) + `<a class="pill soft" href="#talents">Add a talent build to see what's next</a>`;
+  else if (L < 10) tal = pill("Talents start at 10", "strong") + (rows[0] ? pill(`First point: ${esc(rows[0][2])}`) : "");
   else if (due.length) tal = (diff > 0 ? pill(`${diff} point${diff > 1 ? "s" : ""} to spend`, "strong") : pill("Tick what you've spent", "strong")) + due.slice(0, 4).map(x => pill(`<b>${esc(x.r[2])}</b> ${esc(x.r[1])}`)).join("") + (due.length > 4 ? pill(`+${due.length - 4} more`, "soft") : "");
   else tal = pill("Up to date", "strong") + (nx >= 0 ? pill(`Next: <b>${esc(rows[nx][2])}</b> ${esc(rows[nx][1])} at ${rows[nx][3]}`, "soft") : pill("All points spent", "soft"));
   const ph = phaseCols(C.builds[ctx.build], L);
@@ -575,11 +625,15 @@ function renderNow() {
   el.innerHTML = out;
   const h = $("#now-title", app); if (h) h.textContent = `Level ${L}: what to do now`;
 }
+function linkify(t) { return esc(t).replace(/https?:\/\/(?:(?!&quot;|&#39;|&lt;|&gt;)[^\s])+/g, u => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`); }
 function guideHtml(bd) {
   const g = bd.guide, para = p => p.length <= 40 && !/[.!?:]$/.test(p) ? `<h4>${esc(p)}</h4>` : `<p>${esc(p)}</p>`;
+  const mine = g.parts.find(x => x.h === MYNOTES), rest = g.parts.filter(x => x !== mine);
+  const my = mine ? `<div class="bgpart"><h3>${MYNOTES}</h3>${mine.p.map(p => `<p>${linkify(p)}</p>`).join("")}</div>` : "";
+  if (!rest.length && !g.intro.length) return `  <div class="bguide" style="columns:1">${my}</div>`;
   return `  <p class="why">${g.author ? `From ${esc(g.author)}'s guide` : "From the guide"}${g.title ? `, <i>${esc(g.title)}</i>` : ""}, pasted from ${esc((bd.sub || "").replace(/ · yours$/, "") || "your paste")}. It's that guide's advice for this build; the other sections on this page are the planner's own ${esc(CLS[ctx.k].name)} guide.</p>
   ${g.intro.map(p => `<p class="bgintro">${esc(p)}</p>`).join("")}
-  <div class="bguide">${g.parts.map(x => `<div class="bgpart"><h3>${esc(x.h)}</h3>${x.p.map(para).join("")}</div>`).join("")}</div>`;
+  <div class="bguide">${my}${rest.map(x => `<div class="bgpart"><h3>${esc(x.h)}</h3>${x.p.map(para).join("")}</div>`).join("")}</div>`;
 }
 function renderBuildGuide() {
   const host = $("#talents", app)?.closest("#app > section"), old = $("#bguide", app), bd = CLS[ctx.k].builds[ctx.build];
@@ -591,7 +645,7 @@ function renderBuildGuide() {
   if (old) old.replaceWith(el); else host.after(el);
   buildJump(); syncAllBtn();
 }
-function refresh() { if (!ctx) return; if (!CLS[ctx.k].builds[ctx.build]) ctx.build = firstBuild(ctx.k); if (!ctx.ticks[ctx.build]) ctx.ticks[ctx.build] = rowsOf(ctx.k, ctx.build).map(() => false); syncLevelUI(); renderTalents(); renderBuildGuide(); renderBeasts(); renderNow(); markSteps(); syncAllBtn(); }
+function refresh() { if (!ctx) return; if (!CLS[ctx.k].builds[ctx.build]) ctx.build = firstBuild(ctx.k); if (ctx.build && !ctx.ticks[ctx.build]) ctx.ticks[ctx.build] = rowsOf(ctx.k, ctx.build).map(() => false); syncLevelUI(); renderTalents(); renderBuildGuide(); renderBeasts(); renderNow(); markSteps(); syncAllBtn(); }
 
 /* level box (top bar number box) and in-page level dropdowns: every control shows the same level */
 const LV_OPTS = Array.from({ length: 60 }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join("");
@@ -670,10 +724,8 @@ function overviewSection(k) {
   </article>`;
   return sect("class", "What beta players build", `${esc(C.name)} overview`, art, { desc: "Main Forever changes for the class and how calculator users split their leveling specs. These are popularity counts, not a strength ranking.", jump: "Class overview" });
 }
-function specSection(k) {
-  const C = CLS[k];
-  if (!C.opts.length) return "";
-  return sect("specs", "Spec options", `${esc(C.name)} leveling specs`, `  <div class="optgrid">${C.opts.map(o => `<div class="opt"><div class="t">${o.t}${o.s ? ` <small>· ${o.s}</small>` : ""}</div><p>${o.p}</p></div>`).join("")}</div>${C.keyspells ? `\n  <p class="why" style="margin-top:14px"><b>Key spell levels:</b> ${C.keyspells}</p>` : ""}`, { jump: "Spec options" });
+function talentSection(k) {
+  return sect("talents", "Yours to fill in", "Your talent build", `  <div id="talents-app"></div>`, { jump: "Talent build" });
 }
 function racialTable(race) {
   const rs = D.racials[race] || [];
@@ -682,16 +734,17 @@ function racialTable(race) {
 
 /* ---------- pages ---------- */
 function charCard(c, full) {
+  settle(c);
   const C = CLS[c.cls];
-  const tot = totalOf(c.cls, c.build), sp = spentOf(c.cls, c.build, c.ticks[c.build]);
+  const tot = totalOf(c.cls, c.build), sp = spentOf(c.cls, c.build, c.ticks[c.build]), bd = C.builds[c.build];
   const profs = [c.prof1, c.prof2].filter(Boolean).concat(SECONDARY.filter(([s]) => c.sec[s]).map(x => x[1]));
   const badges = (c.main ? `<span class="badge main">Main</span>` : "") + (c.alt ? `<span class="badge alt">Alt</span>` : "") + (isNewCombo(c.cls, c.race) ? `<span class="badge">New in Forever</span>` : "");
   return `<article class="toon" style="--class:${C.color};--class-ink:${C.ink}">
     ${full ? "" : `<a class="cover" href="#/c/${c.id}" aria-label="Open ${esc(c.name)}"></a>`}
     <div><div class="name">${esc(c.name)}</div><div class="sub">${esc(c.race)} · ${esc(C.name)} · ${esc(c.faction)} · ${esc(c.realm)} realm</div></div>
     ${badges ? `<div class="badges">${badges}</div>` : ""}
-    <div class="meta">${full ? lvPicker() : `<span>Level <b class="lvtxt">${c.level}</b></span>`}<span>Build <b>${esc(C.builds[c.build].name)}</b></span>${c.guild ? `<span>Guild <b>&lt;${esc(c.guild)}&gt;</b></span>` : ""}</div>
-    <div class="prog"><span>Talents</span><i><b style="width:${Math.round(sp / tot * 100)}%"></b></i><span class="mono">${sp}/${tot}</span></div>
+    <div class="meta">${full ? lvPicker() : `<span>Level <b class="lvtxt">${c.level}</b></span>`}<span>Build <b>${bd ? esc(bd.name) : "none yet"}</b></span>${c.guild ? `<span>Guild <b>&lt;${esc(c.guild)}&gt;</b></span>` : ""}</div>
+    ${bd ? `<div class="prog"><span>Talents</span><i><b style="width:${Math.round(sp / tot * 100)}%"></b></i><span class="mono">${sp}/${tot}</span></div>` : ""}
     ${full ? `${profs.length ? `<dl><dt>Professions</dt><dd>${profs.map(esc).join(", ")}</dd></dl>` : ""}
     ${c.looks ? `<details class="look"><summary>Character creation</summary><p style="white-space:pre-wrap;margin:8px 0 0">${esc(c.looks)}</p></details>` : ""}
     ${c.notes ? `<div><span class="label">Notes</span><p style="white-space:pre-wrap;margin:6px 0 0">${esc(c.notes)}</p></div>` : ""}` : ""}
@@ -702,15 +755,15 @@ function charCard(c, full) {
 function pageRoster() {
   ctx = null; scope = "roster"; setColors(BRAND.color, BRAND.ink); setLevelBox(false);
   const n = S.roster.length;
-  header("WoW Forever Planner", "Plan every character on your roster: talent checklists that follow your level, rotations, gear, macros and races for all nine classes. Everything saves in this browser. Share your roster with a link, or export it to a file.",
-    [`Characters <b>${n}</b>`, `Guides updated <b>Nov 15, 2026</b>`, `Saved <b>in this browser</b>`], "roster");
+  header("WoW Forever Planner", "Plan every character on your roster: add your own talent builds as checklists that follow your level, with rotations, gear, macros and races for all nine classes. Everything saves in this browser. Share your roster with a link, or export it to a file.",
+    [`Characters <b>${n}</b>`, `Guides updated <b>Dec 23, 2026</b>`, `Saved <b>in this browser</b>`], "roster");
   const sorted = [...S.roster].sort((a, b) => (b.main - a.main) || a.name.localeCompare(b.name));
   const list = n ? `<div class="roster">${sorted.map(c => charCard(c, false)).join("")}</div>`
     : `<div class="empty"><h3>No characters yet</h3><p>Add your first character to get a planner for it, or open a share link from a friend to import theirs.</p><div class="btnrow" style="justify-content:center"><a class="btn primary" href="#/new">Add a character</a><button type="button" class="btn" data-act="import">Import a roster</button></div></div>`;
   const actions = `<div class="btnrow" style="margin-bottom:18px"><a class="btn primary" href="#/new">Add a character</a>${n ? `<button type="button" class="btn" data-act="share">Share roster link</button><button type="button" class="btn" data-act="export">Export file</button>` : ""}<button type="button" class="btn" data-act="import">Import</button></div>`;
   const guides = `<div class="classlist">${ORDER.map(k => `<a href="#/class/${k}" style="--c:${CLS[k].color}"><span class="swatch"></span>${esc(CLS[k].name)}</a>`).join("")}</div>`;
   app.innerHTML = sect("roster", "Your characters", "Your roster", actions + list, { jump: "Your roster" }) +
-    sect("guides", "No character needed", "Class guides", guides, { desc: "Browse any class's leveling guide, talent order, macros and race picks.", jump: "Class guides" });
+    sect("guides", "No character needed", "Class guides", guides, { desc: "Browse any class's leveling guide, macros and race picks.", jump: "Class guides" });
   afterRender();
 }
 
@@ -719,6 +772,7 @@ function updateCharStamp() { const c = ctx && ctx.char; if (!c) return; $$(".lvt
 function pageChar(id) {
   const c = charById(id);
   if (!c) { go("#/"); return; }
+  settle(c);
   const C = CLS[c.cls];
   scope = c.cls; setColors(C.color, C.ink);
   ctx = { k: c.cls, build: c.build, level: c.level, ticks: c.ticks, char: c };
@@ -728,7 +782,7 @@ function pageChar(id) {
   const now = sect("now", `${esc(c.name)} · set your level in the bar above or in Your character below`, "What to do now", lvStrip(false) + `\n  <div class="nowlist" id="now-app"></div>`, { h2id: "now-title", jump: "Now" });
   const card = sect("character", "Your character", esc(c.name), `  <div class="roster single">${charCard(c, true)}</div>`, { jump: "Character" });
   const racials = sect("racials", "Current numbers", `${esc(c.race)} racials`, racialTable(c.race) + `\n  <p class="why" style="margin-top:10px"><a href="#/races">Compare every race</a></p>`, { jump: "Racials" });
-  app.innerHTML = overviewSection(c.cls) + now + card + specSection(c.cls) + classSections(c.cls) + racials;
+  app.innerHTML = overviewSection(c.cls) + now + card + talentSection(c.cls) + classSections(c.cls) + racials;
   afterRender(); refresh();
 }
 
@@ -740,17 +794,17 @@ function pageClass(k) {
   ctx = { k, build: browse[k].build, level: browse[k].level, ticks: browse[k].ticks, char: null };
   setLevelBox(true, `${C.name} Lv`);
   const mine = S.roster.filter(x => x.cls === k);
-  header(`${esc(C.name)} guide`, `Leveling guide, talent order, rotation, gear, macros and race picks for the ${esc(C.name)}. Set a level below, or in the bar, to preview what's due.`,
+  header(`${esc(C.name)} guide`, `Leveling guide, rotation, gear, macros and race picks for the ${esc(C.name)}. Set a level below, or in the bar, to preview what's due.`,
     [`${esc(C.roles.join(" · "))}`, `Races <b>${C.races.length}</b>`, mine.length ? `On your roster <b>${mine.length}</b>` : ""].filter(Boolean), "classes");
   const top = `<div class="notice" style="margin-bottom:24px"><span>${mine.length ? `You have ${mine.map(m => `<a href="#/c/${m.id}">${esc(m.name)}</a>`).join(", ")}. Open a character to save level and talent ticks.` : `You're browsing. Add a ${esc(C.name)} to your roster to save level and talent ticks.`}</span><a class="btn primary" href="#/new/${k}">Add a ${esc(C.name)}</a></div>`;
   const now = sect("now", "Preview · set a level here or in the bar above", "What to do now", lvStrip(true) + `\n  <div class="nowlist" id="now-app"></div>`, { h2id: "now-title", jump: "Now" });
-  app.innerHTML = top + overviewSection(k) + now + specSection(k) + classSections(k);
+  app.innerHTML = top + overviewSection(k) + now + talentSection(k) + classSections(k);
   afterRender(); refresh();
 }
 
 function pageClasses() {
   ctx = null; scope = "classes"; setColors(BRAND.color, BRAND.ink); setLevelBox(false);
-  header("Class guides", "Every class's leveling guide, talent order, macros and race picks. Pick a class to browse it, or add a character to keep your own progress.", [`Classes <b>${ORDER.length}</b>`], "classes");
+  header("Class guides", "Every class's leveling guide, macros and race picks. Pick a class to browse it, or add a character to keep your own progress.", [`Classes <b>${ORDER.length}</b>`], "classes");
   const cards = ORDER.map(k => {
     const C = CLS[k];
     return `<article class="cls classcard" style="--class:${C.color};--class-ink:${C.ink}"><div class="top"><h3><span class="swatch" style="background:${C.color}"></span><a href="#/class/${k}" style="color:inherit;text-decoration:none">${esc(C.name)}</a></h3><div class="roles">${C.roles.map(r => `<span>${esc(r)}</span>`).join("")}</div></div>${specLines(k)}<div class="btnrow"><a class="openplan" href="#/class/${k}">Open the ${esc(C.name)} guide</a><a class="btn" href="#/new/${k}">Add a ${esc(C.name)}</a></div></article>`;
@@ -928,8 +982,9 @@ function charForm(c, presetClass) {
     const ks = ORDER.filter(k => !r || classRaces(k).includes(r));
     csel.innerHTML = opts(ks.map(k => [k, CLS[k].name + (r && isNewCombo(k, r) ? " (new in Forever)" : "")]), ks.includes(curC) ? curC : "", "Pick a class");
     const k = csel.value;
-    bsel.innerHTML = k ? opts(Object.entries(CLS[k].builds).map(([b, v]) => [b, v.name + (v.sub ? " · " + v.sub : "")]), curB in (CLS[k]?.builds || {}) ? curB : firstBuild(k)) : `<option value="">Pick a class first</option>`;
-    bsel.disabled = !k;
+    const none = k && !Object.keys(CLS[k].builds).length;
+    bsel.innerHTML = none ? `<option value="">None yet: add one in the planner</option>` : k ? opts(Object.entries(CLS[k].builds).map(([b, v]) => [b, v.name + (v.sub ? " · " + v.sub : "")]), curB in (CLS[k]?.builds || {}) ? curB : firstBuild(k)) : `<option value="">Pick a class first</option>`;
+    bsel.disabled = !k || none;
     if (k) { dlg.style.setProperty("--class", CLS[k].color); dlg.style.setProperty("--class-ink", CLS[k].ink); }
     const note = $("#combo-note", f);
     note.textContent = !r && k ? "" : r && !k ? `${ks.length} classes can be ${/^[AEIOU]/.test(r) ? "an" : "a"} ${r}.` : r && k && isNewCombo(k, r) ? `${r} ${CLS[k].name} is a combination that's new in Forever.` : "";
@@ -1018,6 +1073,7 @@ function exportFile() {
 function validPayload(p) { return p && p.app === "forever-planner" && Array.isArray(p.roster); }
 function importDialog(p, err) {
   if (p) {
+    adoptOldBuilds(p);
     const inB = (Array.isArray(p.builds) ? p.builds : []).map(fixBuild).filter(Boolean);
     const newB = inB.filter(b => !S.builds.some(x => x.id === b.id));
     applyBuilds(S.builds.concat(newB));
